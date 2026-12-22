@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Git 履歴ビューアー</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #18212c);
+  --panel: light-dark(#f1f4f8, #1f2a37);
+  --ink: light-dark(#1b2733, #e4eaf0);
+  --sub: light-dark(#566475, #9dabba);
+  --line: light-dark(#d6dde6, #33414f);
+  --accent: light-dark(#0a5ca8, #7dbcf2);
+  --sel: light-dark(#d9e9f8, #294661);
+  --hover: light-dark(#eef3f8, #223040);
+  --mark: light-dark(#ffe58a, #6b5714);
+  --add: light-dark(#e0f5e6, #1a3d2c); --addink: light-dark(#176b35, #83d9a0);
+  --del: light-dark(#fde6e6, #4a2529); --delink: light-dark(#a82630, #f59ca0);
+  --c0: light-dark(#0a6fc2, #58adf0); --c1: light-dark(#d9480f, #ff9257);
+  --c2: light-dark(#2b8a3e, #69cc7e); --c3: light-dark(#a61e86, #ea7fd0);
+  --c4: light-dark(#a87500, #e6bb3c); --c5: light-dark(#087f8c, #45c5d1);
+  --c6: light-dark(#6741d9, #a992fa); --c7: light-dark(#c2255c, #fa7ba4);
+  --mono: ui-monospace, "JetBrains Mono", "JetBrainsMono Nerd Font", "Cascadia Mono", Menlo, Consolas, "Noto Sans Mono CJK JP", monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.6 "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+button, select, input { border: 1px solid var(--line); background: var(--bg); border-radius: 5px; padding: 3px 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sub { color: var(--sub); }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+
+/* 開始画面 */
+#start { min-height: 100%; display: grid; place-content: center; padding: 32px 24px; }
+.startbox { width: min(560px, calc(100vw - 48px)); }
+.startbox svg { display: block; width: 100%; height: auto; margin-bottom: 20px; }
+.startbox h1 { font-size: 28px; line-height: 1.3; margin: 0 0 8px; }
+.startbox p { margin: 0 0 18px; }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 700; padding: 9px 20px; }
+.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+#recent { margin-top: 28px; }
+#recent h2 { font-size: 14px; margin: 0 0 6px; }
+#recent ul { list-style: none; margin: 0; padding: 0; }
+#recent li { display: flex; gap: 6px; border-top: 1px solid var(--line); padding: 4px 0; }
+#recent li button { border: 0; background: none; }
+#recent li button:first-child { flex: 1; text-align: left; color: var(--accent); }
+#recent li button:hover { background: var(--hover); }
+#msg { white-space: pre-wrap; margin-top: 18px; padding: 10px 14px; background: var(--del); color: var(--delink); border-radius: 5px; }
+body.drop::after { content: "ここにドロップして開く"; position: fixed; inset: 12px; display: grid; place-content: center; font-size: 22px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--bg) 85%, transparent); border: 3px dashed var(--accent); border-radius: 10px; z-index: 9; }
+
+/* 本体 */
+#app { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / 220px minmax(0, 1fr); }
+#bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#name { font-size: 16px; font-weight: 700; margin-right: 8px; }
+#scope { max-width: 220px; }
+#q { width: 260px; }
+#bar .grow { flex: 1; }
+#side { overflow: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 8px 0; }
+#side summary { padding: 4px 12px; font-weight: 700; cursor: pointer; }
+#side button { display: block; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; padding: 2px 12px 2px 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side button:hover { background: var(--sel); }
+#side button.cur { font-weight: 700; color: var(--accent); }
+#main { display: grid; grid-template-rows: minmax(90px, 1fr) 7px minmax(0, var(--dh, 46%)); min-height: 0; }
+#list { overflow: auto; position: relative; }
+#list:focus-visible { outline: none; }
+#list:focus-visible .row.on { box-shadow: inset 0 0 0 2px var(--accent); }
+#rows { position: relative; min-width: 520px; }
+.row { position: absolute; left: 0; right: 0; height: 28px; display: flex; align-items: center; cursor: default; white-space: nowrap; padding-right: 12px; }
+.row:hover { background: var(--hover); }
+.row.on { background: var(--sel); }
+.row.off > :not(svg) { opacity: .35; }
+.row svg { flex: none; }
+.row .s { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-left: 6px; }
+.row .a { width: 150px; overflow: hidden; text-overflow: ellipsis; padding: 0 12px; color: var(--sub); }
+.row .d { width: 124px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.row .h { width: 66px; }
+.ref { display: inline-block; font-size: 12px; line-height: 18px; padding: 0 7px; margin-right: 5px; border: 1.5px solid var(--k); border-radius: 4px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.ref.head { background: var(--k); color: var(--bg); font-weight: 700; }
+.ref.remote { border-style: dashed; }
+.ref.tag { border-radius: 10px; background: color-mix(in srgb, var(--k) 15%, var(--bg)); }
+mark { background: var(--mark); color: inherit; }
+#more { position: absolute; left: 12px; }
+#split { background: var(--panel); border-block: 1px solid var(--line); cursor: row-resize; touch-action: none; }
+#split:hover, #split:focus-visible { background: var(--accent); }
+#detail { display: grid; grid-template-columns: minmax(260px, 34%) minmax(0, 1fr); min-height: 0; }
+#info { overflow: auto; border-right: 1px solid var(--line); padding: 12px 0; }
+#info > * { margin-inline: 14px; }
+#info h2 { font-size: 16px; line-height: 1.45; margin-block: 0 6px; overflow-wrap: anywhere; }
+#info pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 0 10px; max-height: 12em; overflow: auto; }
+#info dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin-block: 0 12px; }
+#info dt { color: var(--sub); }
+#info dd { margin: 0; overflow-wrap: anywhere; }
+.lk { border: 0; background: none; padding: 0 2px; color: var(--accent); text-decoration: underline; }
+#files { margin: 0 !important; border-top: 1px solid var(--line); padding-top: 6px; }
+#files > div { padding: 2px 14px; }
+#files button { display: flex; gap: 8px; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; padding: 2px 14px; }
+#files button:hover { background: var(--hover); }
+#files button.on { background: var(--sel); }
+#files .st { flex: none; width: 2.2em; font-size: 12px; line-height: 22px; }
+#files .p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#files .n { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.A { color: var(--addink); } .D { color: var(--delink); } .M, .R { color: var(--sub); }
+#diff { overflow: auto; }
+#diff .fh { position: sticky; top: 0; left: 0; background: var(--panel); border-bottom: 1px solid var(--line); padding: 5px 12px; font-weight: 700; overflow-wrap: anywhere; z-index: 1; }
+#diff .note { padding: 14px; color: var(--sub); }
+#diff table { border-collapse: collapse; min-width: 100%; font: 12.5px/1.55 var(--mono); tab-size: 4; }
+#diff td { padding: 0 8px; white-space: pre; }
+#diff td.no { width: 1%; text-align: right; color: var(--sub); user-select: none; }
+#diff tr.a { background: var(--add); } #diff tr.d { background: var(--del); }
+#diff tr.h td { background: var(--panel); color: var(--sub); }
+.imgs { display: flex; flex-wrap: wrap; gap: 16px; padding: 14px; }
+.imgs figure { margin: 0; } .imgs img { max-width: 420px; max-height: 420px; border: 1px solid var(--line); background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0/16px 16px; }
+#wait { position: fixed; right: 16px; bottom: 16px; background: var(--ink); color: var(--bg); padding: 7px 14px; border-radius: 5px; z-index: 10; }
+@media (max-width: 860px) {
+  #app { grid-template-columns: minmax(0, 1fr); } #side { display: none; }
+  .row .a, .row .h { display: none; } #rows { min-width: 0; }
+  #detail { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); } #info { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+</style>
+</head>
+<body>
+<div id="start"><div class="startbox">
+  <svg viewBox="0 0 560 84" aria-hidden="true" fill="none" stroke-width="5" stroke-linecap="round">
+    <path d="M150 58C185 58 180 22 215 22H330C365 22 360 58 395 58" stroke="var(--c1)"/><path d="M270 58C300 58 298 78 325 78H556" stroke="var(--c2)"/><path d="M4 58H556" stroke="var(--c0)"/>
+    <g fill="var(--bg)" stroke-width="4"><g stroke="var(--c0)"><circle cx="60" cy="58" r="7"/><circle cx="150" cy="58" r="7"/><circle cx="270" cy="58" r="7"/><circle cx="395" cy="58" r="7"/><circle cx="490" cy="58" r="7"/></g><g stroke="var(--c1)"><circle cx="235" cy="22" r="7"/><circle cx="310" cy="22" r="7"/></g></g>
+  </svg>
+  <h1>Git 履歴ビューアー</h1>
+  <p>リポジトリのフォルダーを選ぶと、コミットのグラフと変更内容を表示します。</p>
+  <button class="primary" id="open" type="button">フォルダーを開く</button>
+  <span class="sub" id="drophint">　ドラッグ＆ドロップでも開けます</span>
+  <input type="file" id="pick" webkitdirectory hidden>
+  <div id="msg" role="alert" hidden></div>
+  <section id="recent" hidden><h2>最近開いたリポジトリ</h2><ul></ul></section>
+</div></div>
+
+<div id="app" hidden>
+  <header id="bar">
+    <span id="name"></span>
+    <select id="scope" aria-label="表示する範囲"></select>
+    <input id="q" type="search" placeholder="メッセージ・作者・SHA を検索" aria-label="コミットを検索">
+    <button id="prev" type="button" aria-label="前の一致">↑</button><button id="next" type="button" aria-label="次の一致">↓</button>
+    <span id="hits" class="sub" aria-live="polite"></span>
+    <span class="grow"></span>
+    <span id="count" class="sub"></span>
+    <button id="reload" type="button">再読み込み</button>
+    <button id="close" type="button">別のリポジトリ</button>
+  </header>
+  <nav id="side" aria-label="ブランチとタグ"></nav>
+  <main id="main">
+    <div id="list" tabindex="0" role="listbox" aria-label="コミット一覧"><div id="rows"></div></div>
+    <div id="split" role="separator" aria-orientation="horizontal" aria-label="詳細の高さ" tabindex="0"></div>
+    <div id="detail"><div id="info"></div><div id="diff" tabindex="0" aria-label="変更内容"></div></div>
+  </main>
+</div>
+<div id="wait" role="status" hidden></div>
+
+<script>
+'use strict';
+const TD = new TextDecoder();
+const HEXT = Array.from({length: 256}, (_, i) => i.toString(16).padStart(2, '0'));
+function hex(b, o = 0, n = 20) { let s = ''; for (let i = 0; i < n; i++) s += HEXT[b[o + i]]; return s; }
+
+// ---------------------------------------------------------------- inflate
+const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+const LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+const DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+const DEXT = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+const CLORD = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+function mkTable(lens, off, n) {
+  const cnt = new Uint16Array(16); let max = 0;
+  for (let i = 0; i < n; i++) { const l = lens[off + i]; if (l) { cnt[l]++; if (l > max) max = l; } }
+  if (!max) return {t: new Uint16Array(2), m: 1};
+  const next = new Uint16Array(16); let code = 0;
+  for (let b = 1; b <= max; b++) { code = (code + cnt[b - 1]) << 1; next[b] = code; }
+  const size = 1 << max, t = new Uint16Array(size);
+  for (let i = 0; i < n; i++) {
+    const l = lens[off + i]; if (!l) continue;
+    let c = next[l]++, r = 0;
+    for (let k = 0; k < l; k++) { r = (r << 1) | (c & 1); c >>= 1; }
+    const e = (i << 4) | l;
+    for (let j = r; j < size; j += 1 << l) t[j] = e;
+  }
+  return {t, m: size - 1};
+}
+let FIXL = null, FIXD = null;
+// zlib ストリーム (src[pos] から) を展開する。size が分かっていればその大きさで確保する。
+function inflate(src, pos = 0, size = -1) {
+  let cap = size >= 0 ? size : Math.max(1024, (src.length - pos) * 4);
+  let out = new Uint8Array(cap), op = 0;
+  const grow = need => { while (cap < need) cap = cap * 2 + 1024; const o = new Uint8Array(cap); o.set(out.subarray(0, op)); out = o; };
+  if ((src[pos] & 15) !== 8) throw new Error('zlib ではないデータです');
+  pos += 2;
+  let bb = 0, bc = 0, last = 0;
+  while (!last) {
+    while (bc < 16) { bb |= src[pos++] << bc; bc += 8; }
+    last = bb & 1; const type = (bb >>> 1) & 3; bb >>>= 3; bc -= 3;
+    if (type === 0) {
+      pos -= bc >> 3; bb = 0; bc = 0;
+      const len = src[pos] | (src[pos + 1] << 8); pos += 4;
+      if (op + len > cap) grow(op + len);
+      out.set(src.subarray(pos, pos + len), op); op += len; pos += len;
+      continue;
+    }
+    let L, D;
+    if (type === 1) {
+      if (!FIXL) {
+        const l = new Uint8Array(320);
+        l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288); l.fill(5, 288, 320);
+        FIXL = mkTable(l, 0, 288); FIXD = mkTable(l, 288, 32);
+      }
+      L = FIXL; D = FIXD;
+    } else if (type === 2) {
+      while (bc < 14) { bb |= src[pos++] << bc; bc += 8; }
+      const hlit = (bb & 31) + 257, hdist = ((bb >>> 5) & 31) + 1, hclen = ((bb >>> 10) & 15) + 4;
+      bb >>>= 14; bc -= 14;
+      const cl = new Uint8Array(19);
+      for (let i = 0; i < hclen; i++) {
+        while (bc < 3) { bb |= src[pos++] << bc; bc += 8; }
+        cl[CLORD[i]] = bb & 7; bb >>>= 3; bc -= 3;
+      }
+      const C = mkTable(cl, 0, 19), lens = new Uint8Array(hlit + hdist);
+      for (let i = 0; i < hlit + hdist;) {
+        while (bc < 16) { bb |= src[pos++] << bc; bc += 8; }
+        const e = C.t[bb & C.m], l = e & 15, sym = e >> 4;
+        if (!l) throw new Error('圧縮データが壊れています');
+        bb >>>= l; bc -= l;
+        if (sym < 16) { lens[i++] = sym; continue; }
+        let rep, val = 0;
+        if (sym === 16) { if (!i) throw new Error('圧縮データが壊れています'); val = lens[i - 1]; rep = 3 + (bb & 3); bb >>>= 2; bc -= 2; }
+        else if (sym === 17) { rep = 3 + (bb & 7); bb >>>= 3; bc -= 3; }
+        else { rep = 11 + (bb & 127); bb >>>= 7; bc -= 7; }
+        while (rep-- && i < hlit + hdist) lens[i++] = val;
+      }
+      L = mkTable(lens, 0, hlit); D = mkTable(lens, hlit, hdist);
+    } else throw new Error('圧縮データが壊れています');
+    const lt = L.t, lm = L.m, dt = D.t, dm = D.m;
+    for (;;) {
+      while (bc < 16) { bb |= src[pos++] << bc; bc += 8; }
+      let e = lt[bb & lm], l = e & 15, sym = e >> 4;
+      if (!l) throw new Error('圧縮データが壊れています');
+      bb >>>= l; bc -= l;
+      if (sym < 256) { if (op >= cap) grow(op + 1); out[op++] = sym; continue; }
+      if (sym === 256) break;
+      sym -= 257;
+      let len = LBASE[sym], eb = LEXT[sym];
+      if (eb) { while (bc < eb) { bb |= src[pos++] << bc; bc += 8; } len += bb & ((1 << eb) - 1); bb >>>= eb; bc -= eb; }
+      while (bc < 16) { bb |= src[pos++] << bc; bc += 8; }
+      e = dt[bb & dm]; l = e & 15;
+      if (!l) throw new Error('圧縮データが壊れています');
+      bb >>>= l; bc -= l;
+      const ds = e >> 4; let dist = DBASE[ds]; eb = DEXT[ds];
+      if (eb) { while (bc < eb) { bb |= src[pos++] << bc; bc += 8; } dist += bb & ((1 << eb) - 1); bb >>>= eb; bc -= eb; }
+      if (dist > op) throw new Error('圧縮データが壊れています');
+      if (op + len > cap) grow(op + len);
+      let from = op - dist;
+      if (dist >= len) { out.copyWithin(op, from, from + len); op += len; }
+      else while (len--) out[op++] = out[from++];
+    }
+  }
+  return op === cap ? out : out.subarray(0, op);
+}
+class LRU {
+  constructor(max) { this.max = max; this.total = 0; this.m = new Map(); }
+  get(k) { const v = this.m.get(k); if (v) { this.m.delete(k); this.m.set(k, v); } return v && v.v; }
+  set(k, v, size) {
+    const old = this.m.get(k); if (old) { this.total -= old.size; this.m.delete(k); }
+    this.m.set(k, {v, size}); this.total += size;
+    for (const [key, e] of this.m) { if (this.total <= this.max || key === k) break; this.m.delete(key); this.total -= e.size; }
+  }
+}
+function applyDelta(base, d) {
+  let p = 0, b, shift = 1, size = 0;
+  do { b = d[p++]; } while (b & 0x80);
+  do { b = d[p++]; size += (b & 0x7f) * shift; shift *= 128; } while (b & 0x80);
+  const out = new Uint8Array(size); let op = 0;
+  while (p < d.length) {
+    const c = d[p++];
+    if (c & 0x80) {
+      let o = 0, n = 0;
+      if (c & 1) o = d[p++]; if (c & 2) o |= d[p++] << 8; if (c & 4) o |= d[p++] << 16; if (c & 8) o += d[p++] * 16777216;
+      if (c & 16) n = d[p++]; if (c & 32) n |= d[p++] << 8; if (c & 64) n |= d[p++] << 16;
+      if (!n) n = 0x10000;
+      out.set(base.subarray(o, o + n), op); op += n;
+    } else if (c) { out.set(d.subarray(p, p + c), op); op += c; p += c; }
+    else throw new Error('差分データが壊れています');
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- ファイルの読み取り
+// どちらも file(パス) → File か null、list(パス) → [{name, dir}] を持つ。
+class HandleFS {
+  constructor(root) { this.live = true; this.dirs = new Map([['', Promise.resolve(root)]]); }
+  dir(path) {
+    let p = this.dirs.get(path);
+    if (!p) {
+      const i = path.lastIndexOf('/');
+      p = this.dir(i < 0 ? '' : path.slice(0, i)).then(d => d && miss(d.getDirectoryHandle(path.slice(i + 1))));
+      this.dirs.set(path, p);
+    }
+    return p;
+  }
+  async file(path) {
+    const i = path.lastIndexOf('/'), d = await this.dir(i < 0 ? '' : path.slice(0, i));
+    const f = d && await miss(d.getFileHandle(path.slice(i + 1)));
+    return f ? miss(f.getFile()) : null;
+  }
+  async list(path) {
+    const d = await this.dir(path), out = [];
+    if (d) for await (const e of d.values()) out.push({name: e.name, dir: e.kind === 'directory'});
+    return out;
+  }
+}
+const miss = p => p.catch(e => { if (e.name === 'NotFoundError' || e.name === 'TypeMismatchError') return null; throw e; });
+class ListFS {
+  constructor(files) {
+    this.live = false; this.files = new Map(); this.dirs = new Map();
+    for (const f of files) {
+      const path = f.webkitRelativePath.split('/').slice(1).join('/');
+      this.files.set(path, f);
+      let p = path, isDir = false;
+      for (;;) {
+        const i = p.lastIndexOf('/'), up = i < 0 ? '' : p.slice(0, i);
+        if (!this.dirs.has(up)) this.dirs.set(up, new Map());
+        const m = this.dirs.get(up), had = m.has(p.slice(i + 1));
+        m.set(p.slice(i + 1), isDir);
+        if (i < 0 || had) break;
+        p = up; isDir = true;
+      }
+    }
+  }
+  async file(path) { return this.files.get(path) || null; }
+  async list(path) { return [...(this.dirs.get(path) || [])].map(([name, dir]) => ({name, dir})); }
+}
+
+// ---------------------------------------------------------------- pack
+const TYPES = [null, 'commit', 'tree', 'blob', 'tag'];
+const WHOLE_MAX = 128 << 20, CHUNK = 1 << 20;
+class Pack {
+  constructor(repo, name, idx, file) {
+    this.repo = repo; this.name = name; this.f = file; this.whole = null; this.chunks = new LRU(96 << 20);
+    this.d = new Uint8Array(idx); this.dv = new DataView(idx);
+    if (this.dv.getUint32(0) !== 0xff744f63 || this.dv.getUint32(4) !== 2) throw new Error('対応していない形式の pack インデックスです: ' + name);
+    const n = this.n = this.dv.getUint32(8 + 255 * 4);
+    this.shaOff = 1032; this.offOff = this.shaOff + 24 * n; this.bigOff = this.offOff + 4 * n;
+    this.sorted = Float64Array.from({length: n}, (_, i) => this.offset(i)).sort();
+  }
+  find(sha) {
+    const f = parseInt(sha.slice(0, 2), 16);
+    let lo = f ? this.dv.getUint32(8 + (f - 1) * 4) : 0, hi = this.dv.getUint32(8 + f * 4);
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1, s = hex(this.d, this.shaOff + 20 * mid);
+      if (s === sha) return mid;
+      if (s < sha) lo = mid + 1; else hi = mid;
+    }
+    return -1;
+  }
+  offset(i) {
+    const v = this.dv.getUint32(this.offOff + 4 * i);
+    if (!(v & 0x80000000)) return v;
+    const j = this.bigOff + 8 * (v & 0x7fffffff);
+    return this.dv.getUint32(j) * 4294967296 + this.dv.getUint32(j + 4);
+  }
+  endOf(off) {
+    const s = this.sorted; let lo = 0, hi = s.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (s[mid] <= off) lo = mid + 1; else hi = mid; }
+    return lo < s.length ? s[lo] : this.f.size - 20;
+  }
+  async bytes(s, e) {
+    if (this.f.size <= WHOLE_MAX) {
+      if (!this.whole) this.whole = this.f.arrayBuffer().then(b => new Uint8Array(b));
+      return (await this.whole).subarray(s, e);
+    }
+    const c = Math.floor(s / CHUNK), base = c * CHUNK;
+    if (e > base + CHUNK) return new Uint8Array(await this.f.slice(s, e).arrayBuffer());
+    let p = this.chunks.get(c);
+    if (!p) { p = this.f.slice(base, base + CHUNK).arrayBuffer().then(b => new Uint8Array(b)); this.chunks.set(c, p, CHUNK); }
+    return (await p).subarray(s - base, e - base);
+  }
+  async readAt(off) {
+    const key = this.name + ':' + off, hit = this.repo.objs.get(key); if (hit) return hit;
+    const buf = await this.bytes(off, this.endOf(off));
+    let p = 0, b = buf[p++], shift = 16, size = b & 15; const type = (b >> 4) & 7;
+    while (b & 0x80) { b = buf[p++]; size += (b & 0x7f) * shift; shift *= 128; }
+    let obj;
+    if (type >= 1 && type <= 4) obj = {type: TYPES[type], data: inflate(buf, p, size)};
+    else if (type === 6 || type === 7) {
+      let base;
+      if (type === 6) {
+        b = buf[p++]; let o = b & 127;
+        while (b & 128) { b = buf[p++]; o = (o + 1) * 128 + (b & 127); }
+        base = await this.readAt(off - o);
+      } else { const sha = hex(buf, p); p += 20; base = await this.repo.read(sha); }
+      obj = {type: base.type, data: applyDelta(base.data, inflate(buf, p, size))};
+    } else throw new Error('pack の中に知らない種類のオブジェクトがあります');
+    this.repo.objs.set(key, obj, obj.data.length + 64);
+    return obj;
+  }
+}
+
+// ---------------------------------------------------------------- オブジェクトと差分
+function parseWho(v) {
+  const m = /^(.*?) ?<(.*?)> (\d+) ([+-]\d{4})$/.exec(v);
+  return m ? {name: m[1], email: m[2], time: +m[3], tz: m[4]} : {name: v, email: '', time: 0, tz: '+0000'};
+}
+function parseCommit(sha, d) {
+  const s = decodeText(d), i = s.indexOf('\n\n');
+  const head = i < 0 ? s : s.slice(0, i), message = i < 0 ? '' : s.slice(i + 2);
+  const c = {sha, parents: [], message, tree: null, author: parseWho(''), committer: null};
+  for (const l of head.split('\n')) {
+    if (l[0] === ' ') continue;
+    const sp = l.indexOf(' '), k = l.slice(0, sp), v = l.slice(sp + 1);
+    if (k === 'tree') c.tree = v; else if (k === 'parent') c.parents.push(v);
+    else if (k === 'author') c.author = parseWho(v); else if (k === 'committer') c.committer = parseWho(v);
+  }
+  if (!c.committer) c.committer = c.author;
+  const nl = message.indexOf('\n');
+  c.subject = (nl < 0 ? message : message.slice(0, nl)).trim();
+  c.body = nl < 0 ? '' : message.slice(nl + 1).trim();
+  return c;
+}
+function parseTree(d) {
+  const out = []; let p = 0;
+  while (p < d.length) {
+    const sp = d.indexOf(32, p), z = d.indexOf(0, sp);
+    const mode = TD.decode(d.subarray(p, sp)), name = TD.decode(d.subarray(sp + 1, z));
+    out.push({mode, name, sha: hex(d, z + 1), type: mode === '40000' ? 'tree' : mode === '160000' ? 'commit' : 'blob'});
+    p = z + 21;
+  }
+  return out;
+}
+function parseTag(d) {
+  const s = TD.decode(d), i = s.indexOf('\n\n'), t = {message: i < 0 ? '' : s.slice(i + 2).trim()};
+  for (const l of (i < 0 ? s : s.slice(0, i)).split('\n')) {
+    const sp = l.indexOf(' '), k = l.slice(0, sp), v = l.slice(sp + 1);
+    if (k === 'object') t.object = v; else if (k === 'type') t.type = v; else if (k === 'tagger') t.tagger = parseWho(v);
+  }
+  return t;
+}
+async function diffTrees(repo, a, b, pre = '', out = []) {
+  if (a === b || out.length > 3000) return out;
+  const ea = a ? await repo.tree(a) : [], eb = b ? await repo.tree(b) : [];
+  const ma = new Map(ea.map(e => [e.name, e])), mb = new Map(eb.map(e => [e.name, e]));
+  const names = [...new Set([...ma.keys(), ...mb.keys()])].sort();
+  for (const n of names) {
+    const x = ma.get(n), y = mb.get(n);
+    if (x && y && x.sha === y.sha && x.mode === y.mode) continue;
+    const xt = x && x.type === 'tree', yt = y && y.type === 'tree';
+    if (xt || yt) {
+      if (x && !xt) out.push({path: pre + n, old: x, new: null});
+      await diffTrees(repo, xt ? x.sha : null, yt ? y.sha : null, pre + n + '/', out);
+      if (y && !yt) out.push({path: pre + n, old: null, new: y});
+    } else out.push({path: pre + n, old: x || null, new: y || null});
+  }
+  return out;
+}
+// 中身が同じ「削除 + 追加」を名前の変更としてまとめる
+function foldRenames(list) {
+  const del = new Map();
+  for (const f of list) if (f.old && !f.new && !del.has(f.old.sha)) del.set(f.old.sha, f);
+  const gone = new Set(), out = [];
+  for (const f of list) {
+    if (!f.old && f.new && del.has(f.new.sha)) { const d = del.get(f.new.sha); del.delete(f.new.sha); gone.add(d); f.old = d.old; f.from = d.path; }
+  }
+  for (const f of list) if (!gone.has(f)) { f.status = f.from ? 'R' : !f.old ? 'A' : !f.new ? 'D' : 'M'; out.push(f); }
+  return out;
+}
+
+function myers(a, b, N, M, maxD) {
+  const max = Math.min(N + M, maxD), off = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice(off - d - 1, off + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = (k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
+      while (x < N && y < M && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= N && y >= M) {
+        const ops = []; x = N; y = M;
+        for (let dd = d; dd > 0; dd--) {
+          const vp = trace[dd], o = dd + 1, kk = x - y;
+          const pk = (kk === -dd || (kk !== dd && vp[o + kk - 1] < vp[o + kk + 1])) ? kk + 1 : kk - 1;
+          const px = vp[o + pk], py = px - pk;
+          while (x > px && y > py) { ops.push(0); x--; y--; }
+          if (x === px) { ops.push(1); y--; } else { ops.push(-1); x--; }
+        }
+        while (x > 0 && y > 0) { ops.push(0); x--; y--; }
+        return ops.reverse();
+      }
+    }
+  }
+  return null;
+}
+// 行の配列どうしの差分。[種類(0 同じ / -1 削除 / 1 追加), A の行番号, B の行番号] の並びを返す。
+function diffLines(A, B) {
+  const n = A.length, m = B.length; let s = 0, e = 0;
+  while (s < n && s < m && A[s] === B[s]) s++;
+  while (e < n - s && e < m - s && A[n - 1 - e] === B[m - 1 - e]) e++;
+  const N = n - s - e, M = m - s - e; let mid = null;
+  if (N && M) {
+    const ids = new Map(), id = t => { let i = ids.get(t); if (i === undefined) ids.set(t, i = ids.size); return i; };
+    const a = new Int32Array(N), b = new Int32Array(M);
+    for (let i = 0; i < N; i++) a[i] = id(A[s + i]);
+    for (let i = 0; i < M; i++) b[i] = id(B[s + i]);
+    mid = myers(a, b, N, M, 2000);
+  }
+  const ops = []; let x = 0, y = 0;
+  for (; x < s; x++, y++) ops.push([0, x, y]);
+  if (mid) for (const o of mid) { if (!o) ops.push([0, x++, y++]); else if (o < 0) ops.push([-1, x++, -1]); else ops.push([1, -1, y++]); }
+  else { for (; x < n - e; x++) ops.push([-1, x, -1]); for (; y < m - e; y++) ops.push([1, -1, y]); }
+  for (let i = 0; i < e; i++) ops.push([0, x++, y++]);
+  return ops;
+}
+function hunks(ops, ctx = 3) {
+  const out = []; let cur = null;
+  for (let i = 0; i < ops.length; i++) {
+    if (!ops[i][0]) continue;
+    const a = Math.max(0, i - ctx), b = Math.min(ops.length, i + ctx + 1);
+    if (cur && a <= cur[1]) cur[1] = b; else out.push(cur = [a, b]);
+  }
+  return out;
+}
+
+function isBinary(d) { const n = Math.min(d.length, 8000); for (let i = 0; i < n; i++) if (!d[i]) return true; return false; }
+function decodeText(d) {
+  for (const enc of ['utf-8', 'shift_jis', 'euc-jp']) { try { return new TextDecoder(enc, {fatal: true, ignoreBOM: true}).decode(d); } catch (e) {} }
+  return TD.decode(d);
+}
+function splitLines(t) { if (!t) return []; const l = t.split('\n'); if (l[l.length - 1] === '') l.pop(); return l; }
+
+// ---------------------------------------------------------------- リポジトリ
+class Repo {
+  constructor(fs, pre) { this.fs = fs; this.pre = pre; this.objs = new LRU(96 << 20); this.packs = []; this.commits = new Map(); this.trees = new Map(); }
+  async text(p) { const f = await this.fs.file(this.pre + p); return f ? f.text() : null; }
+  static async open(fs) {
+    for (const pre of ['.git/', '']) {
+      const r = new Repo(fs, pre), head = await r.text('HEAD');
+      if (head !== null && /^(ref: |[0-9a-f]{40})/.test(head)) { await r.load(); return r; }
+    }
+    if (await fs.file('.git')) throw new Error('このフォルダーは worktree かサブモジュールで、履歴の本体が別の場所にあります。\n元のリポジトリのフォルダーを開いてください。');
+    throw new Error('このフォルダーに Git リポジトリがありません。\n.git があるフォルダー（リポジトリの一番上）を選んでください。');
+  }
+  async load() {
+    const conf = await this.text('config') || '';
+    if (/^\s*objectformat\s*=\s*sha256/im.test(conf)) throw new Error('SHA-256 形式のリポジトリには対応していません。');
+    if (/^\s*refstorage\s*=\s*reftable/im.test(conf)) throw new Error('reftable 形式のリポジトリには対応していません。');
+    this.shallow = new Set((await this.text('shallow') || '').split('\n').filter(Boolean));
+    this.alternates = !!(await this.text('objects/info/alternates'));
+    const names = (await this.fs.list(this.pre + 'objects/pack')).map(e => e.name), have = new Set(names);
+    this.packs = await Promise.all(names.filter(n => n.endsWith('.idx') && have.has(n.slice(0, -4) + '.pack')).map(async n => {
+      const base = this.pre + 'objects/pack/' + n.slice(0, -4);
+      const [i, p] = await Promise.all([this.fs.file(base + '.idx'), this.fs.file(base + '.pack')]);
+      return new Pack(this, n.slice(0, -4), await i.arrayBuffer(), p);
+    }));
+    await this.readRefs();
+    this.refs = [];
+    for (const [full, sha] of this.raw) {
+      const m = /^refs\/(heads|remotes|tags|stash)(?:\/(.+))?$/.exec(full); if (!m) continue;
+      const kind = {heads: 'local', remotes: 'remote', tags: 'tag', stash: 'stash'}[m[1]];
+      const at = await this.peel(sha);
+      if (at) this.refs.push({full, kind, name: m[2] || 'stash', sha: at, head: full === this.headRef});
+    }
+    this.refs.sort((a, b) => a.name.localeCompare(b.name, 'ja', {numeric: true}));
+    this.head = this.headRef ? this.raw.get(this.headRef) || null : this.headSha;
+  }
+  async readRefs() {
+    const head = (await this.text('HEAD') || '').trim(), raw = new Map();
+    this.headRef = head.startsWith('ref: ') ? head.slice(5).trim() : null; this.headSha = this.headRef ? null : head.slice(0, 40);
+    for (const l of (await this.text('packed-refs') || '').split('\n')) { const m = /^([0-9a-f]{40}) (\S.*)$/.exec(l); if (m) raw.set(m[2], m[1]); }
+    const walk = async dir => Promise.all((await this.fs.list(this.pre + dir)).map(async e => {
+      const p = dir + '/' + e.name;
+      if (e.dir) return walk(p);
+      const t = await this.text(p); if (t && /^[0-9a-f]{40}/.test(t)) raw.set(p, t.slice(0, 40));
+    }));
+    await walk('refs');
+    this.raw = raw;
+    return this.sig = head + '\n' + [...raw].map(r => r.join(' ')).sort().join('\n');
+  }
+  async peel(sha) {
+    try { for (let i = 0; i < 8; i++) { const o = await this.read(sha); if (o.type === 'commit') return sha; if (o.type !== 'tag') return null; sha = parseTag(o.data).object; } } catch (e) { console.warn(e); }
+    return null;
+  }
+  async read(sha) {
+    for (const p of this.packs) { const i = p.find(sha); if (i >= 0) return p.readAt(p.offset(i)); }
+    const hit = this.objs.get(sha); if (hit) return hit;
+    const f = await this.fs.file(this.pre + 'objects/' + sha.slice(0, 2) + '/' + sha.slice(2));
+    if (!f) throw new Error('オブジェクトが見つかりません: ' + sha + (this.alternates ? '\n別のリポジトリとオブジェクトを共有している可能性があります。' : ''));
+    const raw = inflate(new Uint8Array(await f.arrayBuffer())), z = raw.indexOf(0);
+    const obj = {type: TD.decode(raw.subarray(0, z)).split(' ')[0], data: raw.subarray(z + 1)};
+    this.objs.set(sha, obj, obj.data.length + 64);
+    return obj;
+  }
+  async commit(sha) {
+    let c = this.commits.get(sha);
+    if (!c) {
+      const o = await this.read(sha);
+      if (o.type !== 'commit') throw new Error('コミットではありません: ' + sha);
+      c = parseCommit(sha, o.data);
+      if (this.shallow.has(sha)) c.parents = [];
+      this.commits.set(sha, c);
+    }
+    return c;
+  }
+  async tree(sha) {
+    let t = this.trees.get(sha);
+    if (!t) { if (this.trees.size > 4000) this.trees.clear(); this.trees.set(sha, t = parseTree((await this.read(sha)).data)); }
+    return t;
+  }
+  // すべての参照から新しい順に最大 limit 件を読む
+  async walk(limit, progress) {
+    const heap = new Heap((a, b) => a.committer.time > b.committer.time), seen = new Set(), out = new Map();
+    this.missing = 0;
+    const push = sha => { if (seen.has(sha)) return null; seen.add(sha); return this.commit(sha).then(c => heap.push(c), e => { this.missing++; console.warn(e); }); };
+    const stash = this.refs.find(r => r.kind === 'stash');
+    if (stash) { const c = await this.commit(stash.sha); c.parents = c.parents.slice(0, 1); }
+    await Promise.all([this.head, ...this.refs.map(r => r.sha)].filter(Boolean).map(push));
+    let t = performance.now();
+    while (heap.size && out.size < limit) {
+      const wait = [];
+      for (let i = 0; i < 32 && heap.size && out.size < limit; i++) { const c = heap.pop(); out.set(c.sha, c); for (const p of c.parents) wait.push(push(p)); }
+      await Promise.all(wait);
+      if (performance.now() - t > 60) { progress(out.size); await new Promise(r => setTimeout(r)); t = performance.now(); }
+    }
+    this.more = heap.size > 0;
+    return out;
+  }
+}
+class Heap {
+  constructor(lt) { this.lt = lt; this.a = []; }
+  get size() { return this.a.length; }
+  push(v) { const a = this.a; let i = a.length; a.push(v); while (i) { const p = (i - 1) >> 1; if (!this.lt(v, a[p])) break; a[i] = a[p]; i = p; } a[i] = v; }
+  pop() {
+    const a = this.a, top = a[0], v = a.pop(), n = a.length; if (!n) return top;
+    let i = 0;
+    for (;;) { let k = 2 * i + 1; if (k >= n) break; if (k + 1 < n && this.lt(a[k + 1], a[k])) k++; if (!this.lt(a[k], v)) break; a[i] = a[k]; i = k; }
+    a[i] = v; return top;
+  }
+}
+
+// ---------------------------------------------------------------- グラフ
+// 子が必ず親より上に来る順（同順位は新しい順）に並べる
+function order(all, tips) {
+  const inSet = new Set(), st = tips.filter(s => all.has(s));
+  while (st.length) { const s = st.pop(); if (inSet.has(s)) continue; inSet.add(s); for (const p of all.get(s).parents) if (all.has(p)) st.push(p); }
+  const kids = new Map(); for (const s of inSet) for (const p of new Set(all.get(s).parents)) kids.set(p, (kids.get(p) || 0) + 1);
+  const heap = new Heap((a, b) => a.committer.time > b.committer.time), out = [];
+  for (const s of inSet) if (!kids.get(s)) heap.push(all.get(s));
+  while (heap.size) {
+    const c = heap.pop(); out.push(c);
+    for (const p of new Set(c.parents)) if (inSet.has(p)) { const n = kids.get(p) - 1; kids.set(p, n); if (!n) heap.push(all.get(p)); }
+  }
+  return out;
+}
+// 各行に col（点の列）と、上から入る線 ins・素通りする線 pass・下へ出る線 outs を割り当てる
+function layout(list, head) {
+  const lanes = [], have = new Set(list.map(c => c.sha)); let color = 0;
+  if (head && have.has(head)) lanes[0] = {sha: head, k: color++, ghost: true};   // 現在のブランチを左端に置く
+  const free = () => { let i = 0; while (lanes[i]) i++; return i; };
+  const rows = list.map(c => {
+    let col = lanes.findIndex(l => l && l.sha === c.sha);
+    const ins = [], pass = [], outs = []; let k;
+    if (col < 0) { col = free(); k = color++; } else k = lanes[col].k;
+    for (let i = 0; i < lanes.length; i++) {
+      const l = lanes[i]; if (!l) continue;
+      if (l.sha === c.sha) { if (!l.ghost) ins.push([i, l.k]); lanes[i] = null; } else if (!l.ghost) pass.push([i, l.k]);
+    }
+    const ps = [...new Set(c.parents)].filter(p => have.has(p));
+    ps.forEach((p, n) => {
+      if (!n) { lanes[col] = {sha: p, k}; outs.push([col, k]); return; }
+      let i = lanes.findIndex((l, i) => l && l.sha === p && i !== col && !l.ghost);
+      if (i < 0) { i = lanes.findIndex(l => l && l.sha === p && l.ghost); if (i >= 0) lanes[i].ghost = false; }
+      if (i < 0) { i = free(); lanes[i] = {sha: p, k: color++}; }
+      outs.push([i, lanes[i].k]);
+    });
+    while (lanes.length && !lanes[lanes.length - 1]) lanes.pop();
+    const w = 1 + Math.max(col, ...[ins, pass, outs].flat().map(e => e[0]));   // この行で使う列の数
+    return {c, col, k, ins, pass, outs, w};
+  });
+  return {rows};
+}
+
+// ---------------------------------------------------------------- 画面
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (v == null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v); }
+  e.append(...kids.flat().filter(x => x != null && x !== false)); return e;
+}
+const pad = n => String(n).padStart(2, '0');
+const when = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const wait = t => { $('wait').hidden = !t; $('wait').textContent = t || ''; };
+const RH = 28, FS_API = typeof window.showDirectoryPicker === 'function';
+let S = null, limit = 20000, busy = false;   // S: 開いているリポジトリの状態
+
+function fail(e) { console.error(e); wait(); $('app').hidden = true; $('start').hidden = false; $('msg').hidden = false; $('msg').textContent = e.message || String(e); }
+
+async function openFS(name, make, keep) {
+  if (busy) return; busy = true; $('msg').hidden = true; wait('読み込み中');
+  try {
+    const repo = await Repo.open(make());
+    const all = await repo.walk(limit, n => wait(`コミットを読み込み中 ${n.toLocaleString()} 件`));
+    if (!all.size) throw new Error(repo.missing ? 'コミットを読み取れませんでした。リポジトリが壊れている可能性があります。' : 'このリポジトリにはまだコミットがありません。');
+    S = {name, make, repo, all, sel: null, scope: keep ? keep.scope : 'all', rows: [], index: new Map(), hits: null};
+    $('start').hidden = true; $('app').hidden = false;
+    document.title = name + ' の Git 履歴'; $('name').textContent = name; $('reload').hidden = !repo.fs.live;
+    drawRefs(); applyScope();
+    const top = $('list').scrollTop;
+    const want = keep && S.index.has(keep.sel) ? keep.sel : S.index.has(repo.head) ? repo.head : S.rows[0].c.sha;
+    if (!keep) $('list').scrollTop = 0;
+    select(want, !keep); if (keep) { $('list').scrollTop = top; draw(); } else $('list').focus();
+  } catch (e) { fail(e); } finally { busy = false; wait(); }
+}
+const reload = () => S && openFS(S.name, S.make, S);
+
+function drawRefs() {
+  const {refs, headRef} = S.repo, sc = $('scope');
+  const groups = [['ブランチ', 'local'], ['リモート', 'remote'], ['タグ', 'tag'], ['スタッシュ', 'stash']];
+  $('side').replaceChildren(...groups.map(([label, kind]) => {
+    let l = refs.filter(r => r.kind === kind); if (!l.length) return '';
+    if (kind === 'tag') l = l.slice().reverse();
+    return h('details', {open: true}, h('summary', null, `${label} (${l.length})`), l.map(r => h('button', {type: 'button', title: r.name, class: r.head && 'cur', onclick: () => jump(r.sha)}, r.name)));
+  }));
+  sc.replaceChildren(h('option', {value: 'all'}, 'すべてのブランチ'), h('option', {value: 'HEAD'}, headRef ? '現在のブランチ' : 'HEAD（ブランチなし）'),
+    ...groups.slice(0, 2).map(([label, kind]) => { const l = refs.filter(r => r.kind === kind); return l.length ? h('optgroup', {label}, l.map(r => h('option', {value: r.full}, r.name))) : ''; }));
+  sc.value = S.scope; if (sc.selectedIndex < 0) sc.value = S.scope = 'all';
+}
+function applyScope() {
+  const {repo, all, scope} = S, one = repo.refs.find(r => r.full === scope);
+  let tips = scope === 'HEAD' ? [repo.head] : one ? [one.sha] : [repo.head, ...repo.refs.map(r => r.sha)];
+  tips = tips.filter(Boolean);
+  let list = order(all, tips);
+  if (!list.length) { S.scope = $('scope').value = 'all'; list = order(all, [repo.head, ...repo.refs.map(r => r.sha)].filter(Boolean)); }
+  const g = layout(list, one ? one.sha : repo.head);
+  S.rows = g.rows; S.index = new Map(g.rows.map((r, i) => [r.c.sha, i]));
+  S.at = new Map(); for (const r of repo.refs) { if (!S.at.has(r.sha)) S.at.set(r.sha, []); S.at.get(r.sha).push(r); }
+  const rank = {local: 1, remote: 2, tag: 3, stash: 4};
+  for (const l of S.at.values()) l.sort((a, b) => b.head - a.head || rank[a.kind] - rank[b.kind]);
+  if (!repo.headRef && repo.head) S.at.set(repo.head, [{name: 'HEAD', kind: 'local', head: true}, ...(S.at.get(repo.head) || [])]);
+  $('count').textContent = `${list.length.toLocaleString()} コミット` + (repo.more ? '（途中まで）' : '') + (repo.shallow.size ? '（浅いクローン）' : '') + (repo.missing ? `（読めないもの ${repo.missing} 件）` : '');
+  $('rows').style.height = list.length * RH + (repo.more ? 48 : 0) + 'px';
+  search(false);
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+function graph(r) {
+  const X = i => i * S.gap + 12, m = RH / 2, x = X(r.col), w = S.gap < 10 ? 2 : 3, col = k => `var(--c${k % 8})`;
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('width', S.gw); svg.setAttribute('height', RH); svg.setAttribute('aria-hidden', 'true');
+  const line = (d, k) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke-width', w); p.style.stroke = col(k); svg.append(p); };
+  for (const [i, k] of r.pass) line(`M${X(i)} 0V${RH}`, k);
+  for (const [i, k] of r.ins) line(i === r.col ? `M${x} 0V${m}` : `M${X(i)} 0C${X(i)} ${m} ${X(i)} ${m} ${x} ${m}`, k);
+  for (const [i, k] of r.outs) line(i === r.col ? `M${x} ${m}V${RH}` : `M${x} ${m}C${X(i)} ${m} ${X(i)} ${m} ${X(i)} ${RH}`, k);
+  const c = document.createElementNS(NS, 'circle'), merge = r.c.parents.length > 1;
+  c.setAttribute('cx', x); c.setAttribute('cy', m); c.setAttribute('r', S.gap < 10 ? 3 : merge ? 4 : 5); c.setAttribute('stroke-width', S.gap < 10 ? 2 : 2.5);
+  c.style.stroke = col(r.k); c.style.fill = merge ? col(r.k) : 'var(--bg)'; svg.append(c);
+  return svg;
+}
+function hl(text) {
+  const q = S.q; if (!q) return [text];
+  const low = text.toLowerCase(); if (low.length !== text.length) return [text];
+  const out = []; let p = 0, i;
+  while ((i = low.indexOf(q, p)) >= 0) { out.push(text.slice(p, i), h('mark', null, text.slice(i, i + q.length))); p = i + q.length; }
+  return [...out, text.slice(p)];
+}
+function draw() {
+  if (!S) return;
+  const L = $('list'), a = Math.max(0, Math.floor(L.scrollTop / RH) - 8), b = Math.min(S.rows.length, Math.ceil((L.scrollTop + L.clientHeight) / RH) + 8), out = [];
+  // グラフの幅は、いま見えている行に合わせる（細かく動かないよう 4 列単位）
+  let w = 4; for (let i = a; i < b; i++) w = Math.max(w, S.rows[i].w); w = Math.ceil(w / 4) * 4;
+  S.gap = Math.max(4, Math.min(16, 260 / w)); S.gw = Math.min(Math.ceil(w * S.gap + 14), Math.round(L.clientWidth * .6));
+  for (let i = a; i < b; i++) {
+    const r = S.rows[i], c = r.c, on = c.sha === S.sel;
+    out.push(h('div', {class: 'row' + (on ? ' on' : '') + (S.hits && !S.hitSet.has(i) ? ' off' : ''), id: 'r' + i, role: 'option', 'aria-selected': String(on), style: `top:${i * RH}px;--k:var(--c${r.k % 8})`, onclick: () => select(c.sha)},
+      graph(r), h('span', {class: 's', title: c.subject}, (S.at.get(c.sha) || []).map(f => h('span', {class: `ref ${f.kind}${f.head ? ' head' : ''}`, title: f.name}, f.name)), hl(c.subject || '（メッセージなし）')),
+      h('span', {class: 'a', title: c.author.email}, hl(c.author.name)), h('span', {class: 'd'}, when(c.author.time)), h('span', {class: 'h mono sub'}, c.sha.slice(0, 7))));
+  }
+  if (S.repo.more && b === S.rows.length) out.push(h('button', {id: 'more', type: 'button', style: `top:${S.rows.length * RH + 8}px`, onclick: () => { limit *= 3; reload(); }}, 'さらに古いコミットを読み込む'));
+  $('rows').replaceChildren(...out);
+  const i = S.index.get(S.sel);
+  if (i >= a && i < b) L.setAttribute('aria-activedescendant', 'r' + i); else L.removeAttribute('aria-activedescendant');
+}
+function select(sha, center) {
+  const i = S.index.get(sha); if (i === undefined) return;
+  const L = $('list'), y = i * RH, changed = S.sel !== sha; S.sel = sha;
+  if (center) L.scrollTop = Math.max(0, y - L.clientHeight / 2 + RH);
+  else if (y < L.scrollTop) L.scrollTop = y; else if (y + RH > L.scrollTop + L.clientHeight) L.scrollTop = y + RH - L.clientHeight;
+  draw(); hitText(); if (changed) detail(S.all.get(sha), 0);
+}
+// 表示範囲の外にあるコミットへ移るときは、範囲を「すべて」に戻す
+function jump(sha) {
+  if (!S.index.has(sha)) { S.scope = $('scope').value = 'all'; applyScope(); }
+  if (S.index.has(sha)) select(sha, true); else { wait('まだ読み込んでいない古いコミットです'); setTimeout(wait, 2500); }
+}
+
+function search(go) {
+  const q = S.q = $('q').value.trim().toLowerCase();
+  S.hits = q ? S.rows.flatMap((r, i) => { const c = r.c; return c.sha.startsWith(q) || c.message.toLowerCase().includes(q) || c.author.name.toLowerCase().includes(q) || c.author.email.toLowerCase().includes(q) ? [i] : []; }) : null;
+  S.hitSet = new Set(S.hits); hitText(); draw();
+  if (go && S.hits && S.hits.length && !S.hitSet.has(S.index.get(S.sel))) step(1);
+}
+function hitText() {
+  const n = S.hits && S.hits.length, i = n ? S.hits.indexOf(S.index.get(S.sel)) : -1;
+  $('hits').textContent = !S.hits ? '' : !n ? '一致なし' : i >= 0 ? `${i + 1} / ${n} 件` : `${n} 件`; $('prev').disabled = $('next').disabled = !n;
+}
+function step(d) {
+  if (!S.hits || !S.hits.length) return;
+  const cur = S.index.get(S.sel) ?? -1, H = S.hits;
+  const i = d > 0 ? H.find(x => x > cur) ?? H[0] : H.findLast(x => x < cur) ?? H[H.length - 1];
+  select(S.rows[i].c.sha, true);
+}
+
+// ---------------------------------------------------------------- コミットの詳細
+let job = 0, urls = [];
+const LABEL = {A: '追加', D: '削除', M: '変更', R: '移動'};
+async function detail(c, pi) {
+  const me = ++job, repo = S.repo, who = w => `${w.name} <${w.email}>`, files = h('div', {id: 'files'}, h('div', {class: 'sub'}, '変更を調べています'));
+  const copy = h('button', {type: 'button', class: 'lk', onclick: async () => { try { await navigator.clipboard.writeText(c.sha); copy.textContent = 'コピーしました'; } catch (e) { copy.textContent = 'コピーできませんでした'; } setTimeout(() => copy.textContent = 'コピー', 1500); }}, 'コピー');
+  const same = c.committer.name === c.author.name && c.committer.email === c.author.email;
+  $('info').replaceChildren(h('h2', null, c.subject || '（メッセージなし）'), c.body ? h('pre', null, c.body) : '',
+    h('dl', null, h('dt', null, '作者'), h('dd', null, who(c.author)), h('dt', null, '日時'), h('dd', null, `${when(c.author.time)}（作者の時差 ${c.author.tz}）`),
+      !same && [h('dt', null, 'コミッター'), h('dd', null, who(c.committer))],
+      h('dt', null, 'SHA'), h('dd', null, h('span', {class: 'mono'}, c.sha), ' ', copy),
+      c.parents.length > 0 && [h('dt', null, '親'), h('dd', null, c.parents.map(p => h('button', {type: 'button', class: 'lk mono', onclick: () => jump(p)}, p.slice(0, 7))))],
+      c.parents.length > 1 && [h('dt', null, '比較対象'), h('dd', null, (() => { const s = h('select', {'aria-label': '比較する親', onchange: () => detail(c, +s.value)}, c.parents.map((p, i) => h('option', {value: i, selected: i === pi}, `親 ${i + 1}（${p.slice(0, 7)}）`))); return s; })())]), files);
+  $('info').scrollTop = 0; $('diff').replaceChildren();
+  try {
+    let old = null; if (c.parents.length) old = (await repo.commit(c.parents[pi])).tree;
+    const raw = await diffTrees(repo, old, c.tree), list = foldRenames(raw);
+    if (me !== job) return;
+    if (!list.length) { files.replaceChildren(h('div', {class: 'sub'}, 'ファイルの変更はありません')); return; }
+    const btns = list.map(f => { f.n = h('span', {class: 'n'}); return h('button', {type: 'button', onclick: () => pick(f)}, h('span', {class: 'st ' + f.status}, LABEL[f.status]), h('span', {class: 'p'}, f.from ? `${f.from} → ${f.path}` : f.path), f.n); });
+    let turn = 0;
+    const pick = async f => {
+      const t = ++turn; btns.forEach((b, i) => b.classList.toggle('on', list[i] === f));
+      try { const v = await fileDiff(repo, f); if (me === job && t === turn) { $('diff').replaceChildren(...v); $('diff').scrollTo(0, 0); } }
+      catch (e) { if (me === job && t === turn) $('diff').replaceChildren(h('div', {class: 'note'}, '表示できませんでした: ' + e.message)); }
+    };
+    files.replaceChildren(h('div', {class: 'sub'}, `${list.length.toLocaleString()} 個のファイル` + (raw.length > 3000 ? '（多いため途中まで）' : '')), ...btns);
+    await pick(list[0]);
+    for (const f of list.slice(0, 300)) {
+      await new Promise(r => setTimeout(r)); if (me !== job) return;
+      try {
+        const [a, b] = await pair(repo, f); if (a.bin || b.bin || a.data.length + b.data.length > 2e6) continue;
+        let p = 0, m = 0; for (const o of diffLines(splitLines(a.text), splitLines(b.text))) if (o[0] > 0) p++; else if (o[0] < 0) m++;
+        f.n.append(p ? h('span', {class: 'A'}, '+' + p) : '', p && m ? ' ' : '', m ? h('span', {class: 'D'}, '−' + m) : '');
+      } catch (e) { console.warn(e); }
+    }
+  } catch (e) { if (me === job) files.replaceChildren(h('div', {class: 'D'}, '変更を読み取れませんでした: ' + e.message)); }
+}
+async function pair(repo, f) {
+  return Promise.all([f.old, f.new].map(async e => {
+    if (!e) return {data: new Uint8Array(), text: '', bin: false};
+    if (e.type === 'commit') return {data: new Uint8Array(), text: 'サブモジュール ' + e.sha + '\n', bin: false};
+    const data = (await repo.read(e.sha)).data, bin = isBinary(data);
+    return {data, bin, text: bin ? '' : decodeText(data)};
+  }));
+}
+const IMG = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon'};
+async function fileDiff(repo, f, max = 3000) {
+  const [a, b] = await pair(repo, f), note = t => h('div', {class: 'note'}, t), out = [h('div', {class: 'fh'}, f.path)];
+  if (f.from) out.push(note('移動元: ' + f.from));
+  if (f.old && f.new && f.old.mode !== f.new.mode) out.push(note(`ファイルモード: ${f.old.mode} → ${f.new.mode}`));
+  if (f.old && f.new && f.old.sha === f.new.sha) { out.push(note('中身の変更はありません')); return out; }
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  if (a.bin || b.bin) {
+    const type = IMG[f.path.split('.').pop().toLowerCase()], kb = d => (d.length / 1024).toFixed(1) + ' KB';
+    if (type) out.push(h('div', {class: 'imgs'}, [[f.old, a, '変更前'], [f.new, b, '変更後']].map(([e, s, t]) => { if (!e) return null; const u = URL.createObjectURL(new Blob([s.data], {type})); urls.push(u); return h('figure', null, h('img', {src: u, alt: t}), h('figcaption', {class: 'sub'}, `${t}（${kb(s.data)}）`)); })));
+    else out.push(note(`バイナリファイルです（${f.old ? kb(a.data) : 'なし'} → ${f.new ? kb(b.data) : 'なし'}）`));
+    return out;
+  }
+  const A = splitLines(a.text), B = splitLines(b.text), ops = diffLines(A, B), hs = hunks(ops), tb = h('tbody'); let n = 0, cut = false;
+  if (!hs.length) { out.push(note(!a.data.length && !b.data.length ? '空のファイルです' : a.text === b.text ? '文字コードだけが変わりました' : '末尾の改行だけが変わりました')); return out; }
+  outer: for (const [s, e] of hs) {
+    const x = ops.slice(s, e), fa = x.find(o => o[1] >= 0), fb = x.find(o => o[2] >= 0);
+    tb.append(h('tr', {class: 'h'}, h('td', {colspan: 4}, `@@ -${fa ? fa[1] + 1 : 0},${x.filter(o => o[1] >= 0).length} +${fb ? fb[2] + 1 : 0},${x.filter(o => o[2] >= 0).length} @@`)));
+    for (const [t, i, j] of x) {
+      if (n++ >= max) { cut = true; break outer; }
+      const s = t < 0 || !t ? A[i] : B[j];
+      tb.append(h('tr', {class: t > 0 ? 'a' : t < 0 ? 'd' : null}, h('td', {class: 'no'}, i >= 0 ? i + 1 : ''), h('td', {class: 'no'}, j >= 0 ? j + 1 : ''), h('td', {class: 'no'}, t > 0 ? '+' : t < 0 ? '−' : ''), h('td', null, (t && s.endsWith('\r') ? s.slice(0, -1) + '␍' : s).replace('\ufeff', '[BOM]'))));
+    }
+  }
+  out.push(h('table', null, tb));
+  if (cut) out.push(h('div', {class: 'note'}, `長いため ${max.toLocaleString()} 行まで表示しています。 `, h('button', {type: 'button', onclick: async () => $('diff').replaceChildren(...await fileDiff(repo, f, Infinity))}, 'すべて表示')));
+  return out;
+}
+
+// ---------------------------------------------------------------- 最近開いたリポジトリ（フォルダーの参照だけをこのブラウザーに保存）
+function db(mode, fn) {
+  return new Promise((res, rej) => {
+    const o = indexedDB.open('git-history-viewer', 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('recent', {keyPath: 'id', autoIncrement: true}); o.onerror = () => rej(o.error);
+    o.onsuccess = () => { const t = o.result.transaction('recent', mode), r = fn(t.objectStore('recent')); t.oncomplete = () => { res(r.result); o.result.close(); }; t.onerror = () => rej(t.error); };
+  });
+}
+async function remember(handle) {
+  try { for (const r of await db('readonly', s => s.getAll())) if (await r.handle.isSameEntry(handle)) await db('readwrite', s => s.delete(r.id)); await db('readwrite', s => s.add({name: handle.name, handle})); } catch (e) { console.warn(e); }
+}
+async function drawRecent() {
+  let l = []; try { l = (await db('readonly', s => s.getAll())).reverse().slice(0, 10); } catch (e) { console.warn(e); }
+  $('recent').hidden = !l.length;
+  $('recent').querySelector('ul').replaceChildren(...l.map(r => h('li', null, h('button', {type: 'button', onclick: async () => {
+    try { if (await r.handle.requestPermission({mode: 'read'}) === 'granted') openHandle(r.handle); } catch (e) { fail(e); }
+  }}, r.name), h('button', {type: 'button', class: 'sub', 'aria-label': r.name + ' を一覧から消す', onclick: async () => { await db('readwrite', s => s.delete(r.id)); drawRecent(); }}, '一覧から消す'))));
+}
+async function openHandle(d) { await openFS(d.name, () => new HandleFS(d)); if (S && !$('app').hidden) remember(d); }
+
+// ---------------------------------------------------------------- 操作
+$('open').onclick = async () => {
+  if (!FS_API) return $('pick').click();
+  try { openHandle(await showDirectoryPicker({id: 'git-history', mode: 'read'})); } catch (e) { if (e.name !== 'AbortError') fail(e); }
+};
+$('pick').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) openFS(l[0].webkitRelativePath.split('/')[0], () => new ListFS(l)); };
+const canDrop = typeof DataTransferItem !== 'undefined' && 'getAsFileSystemHandle' in DataTransferItem.prototype;
+$('drophint').hidden = !canDrop;
+if (canDrop) {
+  let depth = 0; const files = e => [...e.dataTransfer.types].includes('Files');
+  addEventListener('dragenter', e => { if (files(e)) { depth++; document.body.classList.add('drop'); } });
+  addEventListener('dragleave', e => { if (files(e) && --depth <= 0) { depth = 0; document.body.classList.remove('drop'); } });
+  addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
+  addEventListener('drop', async e => {
+    if (!files(e)) return; e.preventDefault(); depth = 0; document.body.classList.remove('drop');
+    try { const d = await e.dataTransfer.items[0].getAsFileSystemHandle(); if (!d || d.kind !== 'directory') throw new Error('ファイルではなく、リポジトリのフォルダーをドロップしてください。'); openHandle(d); } catch (x) { fail(x); }
+  });
+}
+$('close').onclick = () => { S = null; job++; $('app').hidden = true; $('start').hidden = false; $('q').value = ''; document.title = 'Git 履歴ビューアー'; drawRecent(); };
+$('reload').onclick = reload;
+$('scope').onchange = e => { S.scope = e.target.value; applyScope(); select(S.index.has(S.sel) ? S.sel : S.rows[0].c.sha, true); };
+let qt; $('q').oninput = () => { clearTimeout(qt); qt = setTimeout(() => S && search(true), 150); };
+$('q').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) step(e.shiftKey ? -1 : 1); };
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+$('list').onscroll = () => requestAnimationFrame(draw);
+new ResizeObserver(draw).observe($('list'));
+$('list').onkeydown = e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const page = Math.floor($('list').clientHeight / RH) - 1, d = {ArrowDown: 1, j: 1, ArrowUp: -1, k: -1, PageDown: page, PageUp: -page, Home: -1e9, End: 1e9}[e.key];
+  if (d === undefined) return; e.preventDefault();
+  select(S.rows[Math.max(0, Math.min(S.rows.length - 1, S.index.get(S.sel) + d))].c.sha);
+};
+addEventListener('keydown', e => { if (e.key === '/' && S && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); $('q').select(); $('q').focus(); } });
+const setH = px => { const m = $('main').clientHeight; $('main').style.setProperty('--dh', Math.max(80, Math.min(m - 100, px)) / m * 100 + '%'); };
+$('split').onpointerdown = e => { $('split').setPointerCapture(e.pointerId); $('split').onpointermove = v => setH($('main').getBoundingClientRect().bottom - v.clientY); };
+$('split').onpointerup = $('split').onpointercancel = () => { $('split').onpointermove = null; };
+$('split').onkeydown = e => { const d = {ArrowUp: 30, ArrowDown: -30}[e.key]; if (d) { e.preventDefault(); setH($('detail').clientHeight + d); } };
+// 画面に戻ったとき、ブランチなどが動いていれば読み直す
+addEventListener('focus', async () => {
+  if (!S || busy || !S.repo.fs.live) return;
+  const s = S; try { const r = new Repo(s.make(), s.repo.pre); if (await r.readRefs() !== s.repo.sig && S === s) reload(); } catch (e) { console.warn(e); }
+});
+drawRecent();
+</script>
+</body>
+</html>
